@@ -2,11 +2,6 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Estate-wide facts** (secrets path, accounts, entity types, register vs registry, retired
-> services) are not repeated here. See ChittyOS Estate Facts:
-> `chittycanon://docs/reference/estate-facts`
-> (`chittyfoundation/chittycanon` → `reference/ESTATE_FACTS.md`).
->
 > **Register vs Registry.** This repo is the **registry**: the read-only directory at `registry.chitty.cc`. Registrations are submitted to **ChittyRegister** (`register.chitty.cc`), which validates and certifies them and then propagates accepted records here.
 >
 > **Known-stale sections (verified against source 2026-12-03).** `searchRegistry` still returns mock data, so `/api/v1/search`, `POST /api/v1/chittychat/prevent-duplication` and the other endpoints built on it are not a reliable lookup; a `preventDuplication: false` answer does not show that no similar tool exists. Use `GET /api/v1/tools`. The `/Users/nb/...` paths below (and `REGISTRY_BASE_PATH` in `wrangler.jsonc`) are a developer-machine path that does not exist in the Worker runtime.
