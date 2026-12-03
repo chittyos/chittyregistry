@@ -127,10 +127,13 @@ POST /api/v1/sync                 # Trigger registry scan (requires auth)
 
 ### Authentication
 - **Read Operations (GET)**: No authentication required
-- **Write Operations (every non-GET)**: The registry is read-only for clients. A write is accepted only from:
+- **Write Operations (every non-GET)**: The registry is read-only for clients. A worker-wide gate lets a write through only from:
   1. the Cloudflare service binding from `chittyregister` (no `CF-Connecting-IP`, plus `X-Chitty-Internal-Binding: chittyregister`), or
   2. a bearer token that exactly equals `CHITTY_REGISTRY_SERVICE_TOKEN` or `CHITTY_REGISTRY_ADMIN_TOKEN`.
 - Anything else gets `401` with code `READ_ONLY` and a pointer to `https://register.chitty.cc/api/v1/register`.
+- Passing the gate is not always enough. Some endpoints check again:
+  - `POST /v0.1/servers` needs `MCP_REGISTRY_ADMIN_TOKEN` or the service binding; the two registry tokens above are rejected there.
+  - `POST /internal/upsert` needs the service binding header and an `X-Internal-Source` header; no token opens it.
 - The old "token contains `chitty`" substring check was removed. Source of truth: the guard at the top of `fetch` in `src/universal-registry-worker.js`.
 - Future: Full ChittyID integration with token validation
 
@@ -203,8 +206,6 @@ const list = await env.REGISTRY_STORE.list({ prefix: 'tools:' });
 
 ### ChittyID Integration
 - Writes are gated by the service binding or an exact token match (see Authentication above), not by a ChittyID token
-- Future: Full validation against `https://id.chitty.cc`
-- Required for write operations (POST, PUT, DELETE)
 
 ### ChittyChat Integration
 - Provides AI-driven tool recommendations
