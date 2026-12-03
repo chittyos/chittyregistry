@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 > **Register vs Registry.** This repo is the **registry**: the read-only directory at `registry.chitty.cc`. Registrations are submitted to **ChittyRegister** (`register.chitty.cc`), which validates and certifies them and then propagates accepted records here.
 >
-> **Known-stale sections (verified against source 2026-12-03).** `searchRegistry` still returns mock data, so `/api/v1/search` and the endpoints built on it are not a reliable lookup; use `GET /api/v1/tools`. The `/Users/nb/...` paths below (and `REGISTRY_BASE_PATH` in `wrangler.jsonc`) are a developer-machine path that does not exist in the Worker runtime.
+> **Known-stale sections (verified against source 2026-12-03).** `searchRegistry` still returns mock data, so `/api/v1/search`, `POST /api/v1/chittychat/prevent-duplication` and the other endpoints built on it are not a reliable lookup; a `preventDuplication: false` answer does not show that no similar tool exists. Use `GET /api/v1/tools`. The `/Users/nb/...` paths below (and `REGISTRY_BASE_PATH` in `wrangler.jsonc`) are a developer-machine path that does not exist in the Worker runtime.
 
 ## Project Overview
 
@@ -132,8 +132,8 @@ POST /api/v1/sync                 # Trigger registry scan (requires auth)
   2. a bearer token that exactly equals `CHITTY_REGISTRY_SERVICE_TOKEN` or `CHITTY_REGISTRY_ADMIN_TOKEN`.
 - Anything else gets `401` with code `READ_ONLY` and a pointer to `https://register.chitty.cc/api/v1/register`.
 - Passing the gate is not always enough. Some endpoints check again:
-  - `POST /v0.1/servers` needs `MCP_REGISTRY_ADMIN_TOKEN` or the service binding; the two registry tokens above are rejected there.
-  - `POST /internal/upsert` needs the service binding header and an `X-Internal-Source` header; no token opens it.
+  - `POST /v0.1/servers` then requires the service binding, or a bearer equal to `MCP_REGISTRY_ADMIN_TOKEN`. An external caller sends one bearer, and it must pass the gate first, so the token path works only when `MCP_REGISTRY_ADMIN_TOKEN` has the same value as one of the two registry tokens. With three distinct secrets, only the binding reaches this endpoint.
+  - `POST /internal/upsert` then requires `X-Chitty-Internal-Binding: chittyregister` and an `X-Internal-Source` header. The handler checks those headers only, so an external caller holding a registry token can open it by sending both headers. It is binding-only by intent, not by enforcement.
 - The old "token contains `chitty`" substring check was removed. Source of truth: the guard at the top of `fetch` in `src/universal-registry-worker.js`.
 - Future: Full ChittyID integration with token validation
 
@@ -303,9 +303,11 @@ curl -X POST https://registry.chitty.cc/api/v1/tools \
   -d '{"name":"my-tool","category":"utility","capabilities":["file-processing"]}'
 ```
 
-### Check for Duplicates Before Creating
+### Check for Duplicates Before Creating (first-party only; result is mock-backed)
+This is a POST, so the write gate returns `401 READ_ONLY` without a registry token. Its answer comes from mock data and is not evidence either way.
 ```bash
 curl -X POST https://registry.chitty.cc/api/v1/chittychat/prevent-duplication \
+  -H "Authorization: Bearer $CHITTY_REGISTRY_SERVICE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"description":"email routing tool","capabilities":["email","routing"]}'
 ```
@@ -382,7 +384,7 @@ ChittyRouter routes `registry.chitty.cc` requests to this worker
 
 - **Primary Implementation**: Use `src/universal-registry-worker.js` for all new development
 - **Legacy Worker**: `src/worker.js` maintained for backward compatibility
-- **Authentication**: Registry is read-only for clients; only ChittyRegister (the Gatekeeper) writes here
+- **Authentication**: Registry is read-only for clients. Writers are ChittyRegister over the service binding, and any holder of the registry service or admin token
 - **Storage**: KV namespaces are shared between staging and production
 - **CORS**: Fully open (`*`) for development; restrict in production if needed
 
