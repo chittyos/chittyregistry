@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 > **Register vs Registry.** This repo is the **registry**: the read-only directory at `registry.chitty.cc`. Registrations are submitted to **ChittyRegister** (`register.chitty.cc`), which validates and certifies them and then propagates accepted records here.
 >
-> **Known-stale sections (verified against source 2026-12-03).** `searchRegistry` still returns mock data, so `/api/v1/search`, `POST /api/v1/chittychat/prevent-duplication` and the other endpoints built on it are not a reliable lookup; a `preventDuplication: false` answer does not show that no similar tool exists. Use `GET /api/v1/tools`. The `/Users/nb/...` paths below (and `REGISTRY_BASE_PATH` in `wrangler.jsonc`) are a developer-machine path that does not exist in the Worker runtime.
+> **Known-stale sections (verified against source 2026-12-03).** `searchRegistry` still returns mock data, so `/api/v1/search`, `POST /api/v1/chittychat/prevent-duplication` and the other endpoints built on it are not a reliable lookup; a `preventDuplication: false` answer does not show that no similar tool exists. Use `GET /api/v1/tools` for tools and services, and `GET /v0.1/servers` for MCP servers (those are stored under separate keys and do not appear in `/api/v1/tools`). The `/Users/nb/...` paths below (and `REGISTRY_BASE_PATH` in `wrangler.jsonc`) are a developer-machine path that does not exist in the Worker runtime.
 
 ## Project Overview
 
@@ -305,7 +305,7 @@ curl -X POST https://registry.chitty.cc/api/v1/tools \
 `registerTool` rejects a body with no `chitty_id` (or `id`) or no `name`. This is the payload ChittyRegister forwards after it has minted and certified; it is not a way to register by hand.
 
 ### Check for Duplicates Before Creating (first-party only; result is mock-backed)
-This is a POST, so the write gate returns `401 READ_ONLY` without a registry token. Its answer comes from mock data and is not evidence either way.
+This is a POST, so the write gate returns `401 READ_ONLY` unless the call comes over the `chittyregister` service binding or carries a registry token. Its answer comes from mock data and is not evidence either way.
 ```bash
 curl -X POST https://registry.chitty.cc/api/v1/chittychat/prevent-duplication \
   -H "Authorization: Bearer $CHITTY_REGISTRY_SERVICE_TOKEN" \
