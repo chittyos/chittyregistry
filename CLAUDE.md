@@ -2,6 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+> **Estate-wide facts** (secrets path, accounts, entity types, register vs registry, retired
+> services) are not repeated here. See ChittyOS Estate Facts:
+> `chittycanon://docs/reference/estate-facts`
+> (`chittyfoundation/chittycanon` → `reference/ESTATE_FACTS.md`).
+>
 > **Register vs Registry.** This repo is the **registry**: the read-only directory at `registry.chitty.cc`. Registrations are submitted to **ChittyRegister** (`register.chitty.cc`), which validates and certifies them and then propagates accepted records here.
 >
 > **Known-stale sections (verified against source 2026-12-03).** `searchRegistry` still returns mock data, so `/api/v1/search`, `POST /api/v1/chittychat/prevent-duplication` and the other endpoints built on it are not a reliable lookup; a `preventDuplication: false` answer does not show that no similar tool exists. Use `GET /api/v1/tools`. The `/Users/nb/...` paths below (and `REGISTRY_BASE_PATH` in `wrangler.jsonc`) are a developer-machine path that does not exist in the Worker runtime.
@@ -127,7 +132,7 @@ POST /api/v1/sync                 # Trigger registry scan (requires auth)
 
 ### Authentication
 - **Read Operations (GET)**: No authentication required
-- **Write Operations (every non-GET)**: The registry is read-only for clients. A worker-wide gate lets a write through only from:
+- **Write Operations (every request other than GET and OPTIONS; CORS preflight returns before the gate)**: The registry is read-only for clients. A worker-wide gate lets a write through only from:
   1. the Cloudflare service binding from `chittyregister` (no `CF-Connecting-IP`, plus `X-Chitty-Internal-Binding: chittyregister`), or
   2. a bearer token that exactly equals `CHITTY_REGISTRY_SERVICE_TOKEN` or `CHITTY_REGISTRY_ADMIN_TOKEN`.
 - Anything else gets `401` with code `READ_ONLY` and a pointer to `https://register.chitty.cc/api/v1/register`.
@@ -300,8 +305,9 @@ curl "https://registry.chitty.cc/api/v1/search?q=email&limit=5"
 curl -X POST https://registry.chitty.cc/api/v1/tools \
   -H "Authorization: Bearer $CHITTY_REGISTRY_SERVICE_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"name":"my-tool","category":"utility","capabilities":["file-processing"]}'
+  -d '{"chitty_id":"<minted ChittyID>","entity_type":"T","subtype":"service","name":"my-tool","description":"...","version":"1.0.0","endpoints":["https://my-tool.chitty.cc/health"]}'
 ```
+`registerTool` rejects a body with no `chitty_id` (or `id`) or no `name`. This is the payload ChittyRegister forwards after it has minted and certified; it is not a way to register by hand.
 
 ### Check for Duplicates Before Creating (first-party only; result is mock-backed)
 This is a POST, so the write gate returns `401 READ_ONLY` without a registry token. Its answer comes from mock data and is not evidence either way.
