@@ -2,6 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+> **Register vs Registry.** This repo is the **registry**: the read-only directory at `registry.chitty.cc`. Registrations are submitted to **ChittyRegister** (`register.chitty.cc`), which validates and certifies them and then propagates accepted records here.
+>
+> **Known-stale sections (verified against source 2026-12-03).** `searchRegistry` still returns mock data, so `/api/v1/search`, `POST /api/v1/chittychat/prevent-duplication` and the other endpoints built on it are not a reliable lookup; a `preventDuplication: false` answer does not show that no similar tool exists. Use `GET /api/v1/tools` for tools and services, and `GET /v0.1/servers` for MCP servers (those are stored under separate keys and do not appear in `/api/v1/tools`). The `/Users/nb/...` paths below (and `REGISTRY_BASE_PATH` in `wrangler.jsonc`) are a developer-machine path that does not exist in the Worker runtime.
+
 ## Project Overview
 
 **ChittyRegistry Universal System** - Service registry and discovery platform for the ChittyOS ecosystem. This service enables universal tool/script registration, intelligent search, and ChittyChat integration for AI-driven development workflows.
@@ -122,8 +126,15 @@ POST /api/v1/sync                 # Trigger registry scan (requires auth)
 ```
 
 ### Authentication
-- **Read Operations**: No authentication required
-- **Write Operations**: Requires `Authorization` or `X-ChittyID-Token` header containing "chitty"
+- **Read Operations (GET)**: No authentication required
+- **Write Operations (every request other than GET and OPTIONS; CORS preflight returns before the gate)**: The registry is read-only for clients. A worker-wide gate lets a write through only from:
+  1. the Cloudflare service binding from `chittyregister` (no `CF-Connecting-IP`, plus `X-Chitty-Internal-Binding: chittyregister`), or
+  2. a bearer token that exactly equals `CHITTY_REGISTRY_SERVICE_TOKEN` or `CHITTY_REGISTRY_ADMIN_TOKEN`.
+- Anything else gets `401` with code `READ_ONLY` and a pointer to `https://register.chitty.cc/api/v1/register`.
+- Passing the gate is not always enough. Some endpoints check again:
+  - `POST /v0.1/servers` then requires the service binding, or a bearer equal to `MCP_REGISTRY_ADMIN_TOKEN`. An external caller sends one bearer, and it must pass the gate first, so the token path works only when `MCP_REGISTRY_ADMIN_TOKEN` has the same value as one of the two registry tokens. With three distinct secrets, only the binding reaches this endpoint.
+  - `POST /internal/upsert` then requires `X-Chitty-Internal-Binding: chittyregister` and an `X-Internal-Source` header. The handler checks those headers only, so an external caller holding a registry token can open it by sending both headers. It is binding-only by intent, not by enforcement.
+- The old "token contains `chitty`" substring check was removed. Source of truth: the guard at the top of `fetch` in `src/universal-registry-worker.js`.
 - Future: Full ChittyID integration with token validation
 
 ---
@@ -194,9 +205,7 @@ const list = await env.REGISTRY_STORE.list({ prefix: 'tools:' });
 ## Integration with ChittyOS Ecosystem
 
 ### ChittyID Integration
-- Currently basic token check (contains "chitty")
-- Future: Full validation against `https://id.chitty.cc`
-- Required for write operations (POST, PUT, DELETE)
+- Writes are gated by the service binding or an exact token match (see Authentication above), not by a ChittyID token
 
 ### ChittyChat Integration
 - Provides AI-driven tool recommendations
@@ -286,17 +295,20 @@ curl https://registry.chitty.cc/api/v1/stats
 curl "https://registry.chitty.cc/api/v1/search?q=email&limit=5"
 ```
 
-### Register New Tool (requires auth)
+### Register New Tool (first-party only; clients submit to register.chitty.cc)
 ```bash
 curl -X POST https://registry.chitty.cc/api/v1/tools \
-  -H "Authorization: Bearer chitty-token-here" \
+  -H "Authorization: Bearer $CHITTY_REGISTRY_SERVICE_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"name":"my-tool","category":"utility","capabilities":["file-processing"]}'
+  -d '{"chitty_id":"<minted ChittyID>","entity_type":"T","subtype":"service","name":"my-tool","description":"...","version":"1.0.0","endpoints":["https://my-tool.chitty.cc/health"]}'
 ```
+`registerTool` rejects a body with no `chitty_id` (or `id`) or no `name`. This is the payload ChittyRegister forwards after it has minted and certified; it is not a way to register by hand.
 
-### Check for Duplicates Before Creating
+### Check for Duplicates Before Creating (first-party only; result is mock-backed)
+This is a POST, so the write gate returns `401 READ_ONLY` unless the call comes over the `chittyregister` service binding or carries a registry token. Its answer comes from mock data and is not evidence either way.
 ```bash
 curl -X POST https://registry.chitty.cc/api/v1/chittychat/prevent-duplication \
+  -H "Authorization: Bearer $CHITTY_REGISTRY_SERVICE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"description":"email routing tool","capabilities":["email","routing"]}'
 ```
@@ -330,8 +342,8 @@ wrangler kv:key delete "tools:example" --binding REGISTRY_STORE --env production
 ```
 
 ### Authentication Failures
-- Ensure `Authorization` or `X-ChittyID-Token` header is present
-- Token must contain "chitty" substring (basic validation)
+- A `401 READ_ONLY` on a write is the expected answer for any client: submit to `https://register.chitty.cc/api/v1/register` instead
+- First-party callers: confirm the `chittyregister` service binding, or that the bearer token exactly equals the configured registry service or admin token
 - Write operations (POST, PUT, DELETE) require authentication
 
 ---
@@ -373,7 +385,7 @@ ChittyRouter routes `registry.chitty.cc` requests to this worker
 
 - **Primary Implementation**: Use `src/universal-registry-worker.js` for all new development
 - **Legacy Worker**: `src/worker.js` maintained for backward compatibility
-- **Authentication**: Currently basic; full ChittyID integration planned
+- **Authentication**: Registry is read-only for clients. Writers are ChittyRegister over the service binding, and any holder of the registry service or admin token
 - **Storage**: KV namespaces are shared between staging and production
 - **CORS**: Fully open (`*`) for development; restrict in production if needed
 

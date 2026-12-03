@@ -69,7 +69,7 @@ ChittyRegistry is the **universal service registry and discovery platform** for 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
 | `/api/v1/tools` | GET | List tools (optional category filter) |
-| `/api/v1/tools` | POST | Register new tool (requires auth) |
+| `/api/v1/tools` | POST | Publish a record. First-party only (ChittyRegister propagation); clients get `401 READ_ONLY` and submit to `register.chitty.cc` |
 | `/api/v1/tools/{toolId}` | GET | Get specific tool |
 
 ### ChittyChat Integration
@@ -80,7 +80,7 @@ ChittyRegistry is the **universal service registry and discovery platform** for 
 
 ### Authentication
 - **Read Operations**: No authentication required
-- **Write Operations**: Requires `Authorization` or `X-ChittyID-Token` header
+- **Write Operations**: The registry is read-only for clients. Writes are accepted only over the `chittyregister` service binding or with an exact match on the registry service or admin token; everything else gets `401 READ_ONLY` pointing at `https://register.chitty.cc/api/v1/register`. Some endpoints add their own check (see `CLAUDE.md` → Authentication). Boundary decision: #240.
 
 ## Storage
 
