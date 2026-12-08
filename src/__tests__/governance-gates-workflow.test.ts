@@ -47,12 +47,16 @@ describe('governance-gates.yml workflow configuration', () => {
 
     test('uses the canonical external reusable workflow', () => {
       expect(content).toContain(
-        'uses: CHITTYOS/chittycommand/.github/workflows/reusable-governance-gates.yml@main'
+        'uses: chittyos/.github/.github/workflows/reusable-governance-gates.yml@main'
       );
     });
 
-    test('references the CHITTYOS org and chittycommand repo', () => {
-      expect(content).toMatch(/uses:\s*CHITTYOS\/chittycommand\//);
+    // chittycommand is private and this repository is public, so a reference
+    // there cannot resolve: the run fails with no jobs and the required gates
+    // checks never report. The shared workflows live in chittyos/.github.
+    test('references the public chittyos/.github repo, not private chittycommand', () => {
+      expect(content).toMatch(/uses:\s*chittyos\/\.github\/\.github\/workflows\//);
+      expect(content).not.toMatch(/chittycommand/i);
     });
 
     test('workflow reference is pinned to the main branch via @main', () => {
