@@ -268,6 +268,8 @@ describe('parameter validation (400, no upstream call)', () => {
     const body = await res.json();
     expect(body.code).toBe('INVALID_PARAMETER');
     expect(body.param).toBe(param);
+    expect(body.trust).toBe('untrusted');
+    expect(body.certified).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -292,6 +294,7 @@ describe('deleted entries', () => {
       ['io.example/old', 'deprecated'],
     ]);
     expect(body.excluded.deleted).toBe(1);
+    expect(upstreamCall().url.searchParams.has('include_deleted')).toBe(false);
   });
 
   test('are included, flagged by status, when include_deleted=true', async () => {
@@ -302,6 +305,18 @@ describe('deleted entries', () => {
     expect(body.servers.find((s: any) => s.server.name === 'io.example/gone').status).toBe('deleted');
     expect(body.servers).toHaveLength(3);
     expect(body.excluded.deleted).toBe(0);
+    expect(upstreamCall().url.searchParams.get('include_deleted')).toBe('true');
+  });
+
+  test('include_deleted=true is forwarded alongside updated_since', async () => {
+    const { env } = makeEnv();
+    fetchMock.mockResolvedValue(page());
+    const since = '2026-01-01T00:00:00Z';
+    await get(env, `${ROUTE}?updated_since=${since}&include_deleted=true`);
+
+    const { url } = upstreamCall();
+    expect(url.searchParams.get('include_deleted')).toBe('true');
+    expect(url.searchParams.get('updated_since')).toBe(since);
   });
 });
 

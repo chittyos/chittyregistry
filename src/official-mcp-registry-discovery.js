@@ -25,7 +25,7 @@ const UPSTREAM_TIMEOUT_MS = 8000;
 const EDGE_CACHE_TTL_SECONDS = 300;
 // Upper bound on the upstream body we will read, in bytes. 100 entries of typical
 // server.json run well under this; anything larger is treated as an upstream fault.
-const MAX_UPSTREAM_BODY_BYTES = 1024 * 1024;
+const MAX_UPSTREAM_BODY_BYTES = 1024 * 1024; // 1 MiB
 const USER_AGENT = "chittyregistry-discovery/1.0";
 
 const ALLOWED_PARAMS = new Set(["limit", "cursor", "updated_since", "include_deleted"]);
@@ -143,11 +143,13 @@ export function parseDiscoveryParams(searchParams) {
   return { ok: true, value: { limit, cursor, updatedSince, includeDeleted } };
 }
 
-export function buildUpstreamUrl({ limit, cursor, updatedSince }) {
+export function buildUpstreamUrl({ limit, cursor, updatedSince, includeDeleted }) {
   const upstream = new URL("/v0.1/servers", UPSTREAM_BASE);
   upstream.searchParams.set("limit", String(limit));
   if (cursor !== null) upstream.searchParams.set("cursor", cursor);
   if (updatedSince !== null) upstream.searchParams.set("updated_since", updatedSince);
+  // Upstream omits deleted entries unless asked; local filtering still applies by default.
+  if (includeDeleted) upstream.searchParams.set("include_deleted", "true");
   return upstream.toString();
 }
 
@@ -196,7 +198,13 @@ export async function handleOfficialMcpRegistryDiscovery(url) {
   if (!parsed.ok) {
     return {
       status: 400,
-      body: { error: parsed.error, code: "INVALID_PARAMETER", param: parsed.param },
+      body: {
+        error: parsed.error,
+        code: "INVALID_PARAMETER",
+        param: parsed.param,
+        trust: "untrusted",
+        certified: false,
+      },
     };
   }
   const params = parsed.value;
