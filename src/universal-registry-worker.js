@@ -2,6 +2,11 @@
 // Integrates ChittyRegistry Universal System with Cloudflare Workers
 // Provides REST API for the universal tool/script registry
 
+import {
+  OFFICIAL_MCP_REGISTRY_PATH,
+  handleOfficialMcpRegistryDiscovery,
+} from "./official-mcp-registry-discovery.js";
+
 export default {
   // Scheduled cron entrypoint — sweeps health of every registered service.
   // Configure in wrangler.jsonc: { "triggers": { "crons": ["0 */6 * * *"] } }
@@ -718,6 +723,17 @@ export default {
         );
       }
 
+      // ============================================
+      // EXTERNAL DISCOVERY (UNTRUSTED, READ-ONLY)
+      // ============================================
+
+      // GET /api/v1/discovery/official-mcp-registry — one page from the official MCP
+      // Registry, labelled untrusted. Never merged into /v0.1/servers, never stored.
+      if (path === OFFICIAL_MCP_REGISTRY_PATH && request.method === "GET") {
+        const { status, body } = await handleOfficialMcpRegistryDiscovery(url);
+        return jsonResponse(body, status, corsHeaders);
+      }
+
       // GET /allowed-list — human-readable HTML page
       if (path === "/allowed-list" && request.method === "GET") {
         const allServers = await getAllMcpServers(env);
@@ -750,6 +766,7 @@ export default {
             "GET /v0.1/servers/:name/versions/:version",
             "POST /v0.1/servers",
             "GET /allowed-list",
+            "GET /api/v1/discovery/official-mcp-registry",
           ],
         },
         404,

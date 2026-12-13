@@ -125,6 +125,15 @@ POST /api/v1/chittychat/prevent-duplication    # Check for existing tools
 POST /api/v1/sync                 # Trigger registry scan (requires auth)
 ```
 
+**External Discovery (untrusted, read-only)**:
+```
+GET  /api/v1/discovery/official-mcp-registry   # One upstream page from registry.modelcontextprotocol.io
+                                               # (limit 1-100 default 30, cursor, updated_since RFC 3339, include_deleted)
+```
+- Source: `src/official-mcp-registry-discovery.js`. Responses carry `trust: "untrusted"`, `certified: false`.
+- Never merged into `/v0.1/servers` or any certified listing, never installed, never written to KV or any other binding. Only Cloudflare's HTTP cache (`cf.cacheTtl` 300 s) holds upstream pages.
+- `deleted` entries are excluded unless `include_deleted=true`; `deprecated` entries are returned with their `status`. Unknown query parameters are a `400`. Upstream timeout (8 s), error status, bad JSON or an oversized body (> 1M chars) is a `502` `UPSTREAM_UNAVAILABLE`.
+
 ### Authentication
 - **Read Operations (GET)**: No authentication required
 - **Write Operations (every request other than GET and OPTIONS; CORS preflight returns before the gate)**: The registry is read-only for clients. A worker-wide gate lets a write through only from:

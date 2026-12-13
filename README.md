@@ -106,6 +106,9 @@ npm run tail
 - `POST /api/v1/chittychat/recommendations` - Session-aware recommendations
 - `POST /api/v1/chittychat/prevent-duplication` - Duplicate prevention
 
+#### External Discovery (untrusted)
+- `GET /api/v1/discovery/official-mcp-registry` - One page of `GET /v0.1/servers` from the official MCP Registry (`registry.modelcontextprotocol.io`), proxied read-only. Every response is labelled `trust: "untrusted"`, `certified: false`. Entries are never merged into `/v0.1/servers` or any certified listing, never installed and never written to KV; the only caching is Cloudflare's HTTP cache on the upstream fetch (300 s). Query: `limit` (clamped 1-100, default 30), `cursor` (pass `next_cursor` back), `updated_since` (RFC 3339), `include_deleted` (`true`/`false`, default `false`). Unknown parameters return `400`; any upstream failure returns `502` with `code: "UPSTREAM_UNAVAILABLE"`. The upstream registry is in preview with no uptime guarantee.
+
 ## Configuration
 
 ### Environment Variables
