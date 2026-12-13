@@ -187,7 +187,10 @@ describe('upstream request', () => {
     expect(init.headers.accept).toBe('application/json');
     expect(init.headers['user-agent']).toBe('chittyregistry-discovery/1.0');
     expect(init.signal).toBeDefined();
-    expect(init.cf).toEqual({ cacheTtl: 300, cacheEverything: true });
+    expect(init.cf).toEqual({
+      cacheTtlByStatus: { '200-299': 300, '400-599': 0 },
+      cacheEverything: true,
+    });
   });
 
   test('cursor is passed through unchanged and next_cursor comes from metadata.nextCursor', async () => {
@@ -208,6 +211,16 @@ describe('upstream request', () => {
     fetchMock.mockResolvedValue(jsonResponseOf(upstreamPage([])));
 
     const since = '2026-12-01T08:30:00.123+02:00';
+    const res = await get(env, `${ROUTE}?updated_since=${encodeURIComponent(since)}`);
+    expect(res.status).toBe(200);
+    expect(upstreamCall().url.searchParams.get('updated_since')).toBe(since);
+  });
+
+  test('a valid updated_since with a numeric offset and no fraction is forwarded', async () => {
+    const { env } = makeEnv();
+    fetchMock.mockResolvedValue(jsonResponseOf(upstreamPage([])));
+
+    const since = '2026-01-01T00:00:00+02:00';
     const res = await get(env, `${ROUTE}?updated_since=${encodeURIComponent(since)}`);
     expect(res.status).toBe(200);
     expect(upstreamCall().url.searchParams.get('updated_since')).toBe(since);
@@ -236,6 +249,11 @@ describe('parameter validation (400, no upstream call)', () => {
     ['updated_since=not-a-date', 'updated_since'],
     ['updated_since=2026-13-01T00:00:00Z', 'updated_since'],
     ['updated_since=2026-12-01T00:00:00', 'updated_since'],
+    ['updated_since=2026-02-30T00:00:00Z', 'updated_since'],
+    ['updated_since=2025-02-29T00:00:00Z', 'updated_since'],
+    ['updated_since=2026-04-31T00:00:00Z', 'updated_since'],
+    ['updated_since=2026-01-01t00:00:00z', 'updated_since'],
+    ['updated_since=2026-01-01T00:00:00z', 'updated_since'],
     ['cursor=', 'cursor'],
     [`cursor=${'a'.repeat(513)}`, 'cursor'],
     ['cursor=%00abc', 'cursor'],
@@ -334,6 +352,44 @@ describe('upstream failure is a 502 JSON error, never a 500', () => {
     expect(body.error).toBe('Official MCP Registry response too large');
   });
 
+  test('oversized chunked body without content-length is cut off while streaming', async () => {
+    const { env } = makeEnv();
+    const chunk = new TextEncoder().encode('x'.repeat(64 * 1024));
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls++;
+        if (pulls === 1) controller.enqueue(new TextEncoder().encode('{"servers":[],"pad":"'));
+        else controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const upstream = new Response(stream, { status: 200 });
+    expect(upstream.headers.get('content-length')).toBeNull();
+    fetchMock.mockResolvedValue(upstream);
+
+    const body = await expect502(await get(env, ROUTE));
+    expect(body.error).toBe('Official MCP Registry response too large');
+    expect(cancelled).toBe(true);
+    // An endless stream: reading stopped just past 1 MiB (16 x 64 KiB chunks + the prefix).
+    expect(pulls).toBeLessThanOrEqual(20);
+  });
+
+  test('oversized body declared by content-length is rejected before reading', async () => {
+    const { env } = makeEnv();
+    const upstream = new Response('{"servers":[]}', {
+      status: 200,
+      headers: { 'content-length': String(1024 * 1024 + 1) },
+    });
+    fetchMock.mockResolvedValue(upstream);
+
+    const body = await expect502(await get(env, ROUTE));
+    expect(body.error).toBe('Official MCP Registry response too large');
+  });
+
   test('upstream that does not answer within 8 seconds is aborted', async () => {
     const { env } = makeEnv();
     jest.useFakeTimers();
@@ -348,8 +404,14 @@ describe('upstream failure is a 502 JSON error, never a 500', () => {
         }),
     );
 
-    const pending = get(env, ROUTE);
-    await jest.advanceTimersByTimeAsync(8000);
+    let settled = false;
+    const pending = get(env, ROUTE).then((res: Response) => {
+      settled = true;
+      return res;
+    });
+    await jest.advanceTimersByTimeAsync(7999);
+    expect(settled).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
     const body = await expect502(await pending);
     expect(body.error).toBe('Official MCP Registry timed out');
   });

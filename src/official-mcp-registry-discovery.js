@@ -5,12 +5,12 @@
 //
 // Canon boundaries this module keeps:
 //   - Read-only. Nothing here writes to KV, D1, R2 or any other store. The only cache is
-//     Cloudflare's HTTP cache for the upstream fetch (cf.cacheTtl).
+//     Cloudflare's HTTP cache for the upstream fetch (cf.cacheTtlByStatus; only 2xx cached).
 //   - Untrusted. Every response says trust: "untrusted", certified: false. Entries are
 //     never merged into /v0.1/servers or any certified listing, never installed.
 //   - The upstream registry is in preview with no uptime guarantee, so any upstream
 //     failure is a 502 with a JSON error, never a 500.
-/* global AbortController */
+/* global AbortController, TextDecoder */
 
 export const OFFICIAL_MCP_REGISTRY_PATH = "/api/v1/discovery/official-mcp-registry";
 
@@ -23,16 +23,57 @@ const MAX_LIMIT = 100;
 const MAX_CURSOR_LENGTH = 512;
 const UPSTREAM_TIMEOUT_MS = 8000;
 const EDGE_CACHE_TTL_SECONDS = 300;
-// Upper bound on the upstream body we will parse, in characters. 100 entries of typical
+// Upper bound on the upstream body we will read, in bytes. 100 entries of typical
 // server.json run well under this; anything larger is treated as an upstream fault.
-const MAX_UPSTREAM_BODY_CHARS = 1024 * 1024;
+const MAX_UPSTREAM_BODY_BYTES = 1024 * 1024;
 const USER_AGENT = "chittyregistry-discovery/1.0";
 
 const ALLOWED_PARAMS = new Set(["limit", "cursor", "updated_since", "include_deleted"]);
 
-// RFC 3339 date-time: full-date "T" full-time, with Z or a numeric offset.
+// RFC 3339 date-time: full-date "T" full-time, with Z or a numeric offset. Uppercase T
+// and Z only; leap seconds (:60) are not accepted.
 const RFC3339 =
-  /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
+  /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
+
+/**
+ * True when `s` is an RFC 3339 date-time naming a real calendar day. The regex bounds
+ * each field; this also rejects days past the end of the month (2026-02-30), which
+ * Date.parse would silently roll over into the next month.
+ */
+function isValidRfc3339(s) {
+  const m = RFC3339.exec(s);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day <= daysInMonth && !Number.isNaN(Date.parse(s));
+}
+
+/**
+ * Read a response body as text, stopping as soon as more than `maxBytes` have arrived.
+ * Works whether or not upstream sent Content-Length (e.g. chunked responses).
+ * @returns {Promise<string | null>} the text, or null when the limit was exceeded
+ */
+async function readBodyBounded(res, maxBytes) {
+  if (res.body === null) return "";
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
 
 /**
  * Validate the client's query string. Unknown parameters are rejected (400) rather than
@@ -81,7 +122,7 @@ export function parseDiscoveryParams(searchParams) {
 
   const updatedSince = searchParams.get("updated_since");
   if (updatedSince !== null) {
-    if (!RFC3339.test(updatedSince) || Number.isNaN(Date.parse(updatedSince))) {
+    if (!isValidRfc3339(updatedSince)) {
       return {
         ok: false,
         error: "updated_since must be an RFC 3339 date-time, e.g. 2026-01-01T00:00:00Z",
@@ -170,7 +211,11 @@ export async function handleOfficialMcpRegistryDiscovery(url) {
       headers: { accept: "application/json", "user-agent": USER_AGENT },
       signal: controller.signal,
       // Cloudflare HTTP cache only; nothing is persisted by this worker.
-      cf: { cacheTtl: EDGE_CACHE_TTL_SECONDS, cacheEverything: true },
+      // Only 2xx answers are cached; an upstream error is never served from cache.
+      cf: {
+        cacheTtlByStatus: { "200-299": EDGE_CACHE_TTL_SECONDS, "400-599": 0 },
+        cacheEverything: true,
+      },
     });
     upstreamStatus = res.status;
     if (!res.ok) {
@@ -179,10 +224,13 @@ export async function handleOfficialMcpRegistryDiscovery(url) {
       });
     }
     const declaredLength = Number(res.headers.get("content-length"));
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_UPSTREAM_BODY_CHARS) {
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_UPSTREAM_BODY_BYTES) {
       return upstreamError("Official MCP Registry response too large");
     }
-    text = await res.text();
+    text = await readBodyBounded(res, MAX_UPSTREAM_BODY_BYTES);
+    if (text === null) {
+      return upstreamError("Official MCP Registry response too large");
+    }
   } catch (e) {
     const timedOut = e && e.name === "AbortError";
     return upstreamError(
@@ -190,10 +238,6 @@ export async function handleOfficialMcpRegistryDiscovery(url) {
     );
   } finally {
     clearTimeout(timer);
-  }
-
-  if (text.length > MAX_UPSTREAM_BODY_CHARS) {
-    return upstreamError("Official MCP Registry response too large");
   }
 
   let data;
